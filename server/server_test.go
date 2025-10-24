@@ -2,12 +2,15 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
-	"github.com/gavv/httpexpect"
 	"github.com/go-oauth2/oauth2/v4"
 	"github.com/go-oauth2/oauth2/v4/errors"
 	"github.com/go-oauth2/oauth2/v4/manage"
@@ -68,13 +71,70 @@ func testServer(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Helper function to make GET requests
+func makeGetRequest(t *testing.T, baseURL, path string, params url.Values) *http.Response {
+	u := baseURL + path
+	if len(params) > 0 {
+		u += "?" + params.Encode()
+	}
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+// Helper function to make POST requests with form data
+func makePostRequest(t *testing.T, baseURL, path string, formData url.Values, username, password string) *http.Response {
+	req, err := http.NewRequest("POST", baseURL+path, strings.NewReader(formData.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if username != "" {
+		req.SetBasicAuth(username, password)
+	}
+
+	client := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+// Helper function to parse JSON response
+func parseJSONResponse(t *testing.T, resp *http.Response) map[string]interface{} {
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var result map[string]interface{}
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatalf("Failed to parse JSON: %v, body: %s", err, string(body))
+	}
+	return result
+}
+
+// Helper function to check status code
+func checkStatus(t *testing.T, resp *http.Response, expectedStatus int) {
+	if resp.StatusCode != expectedStatus {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("Expected status %d, got %d. Body: %s", expectedStatus, resp.StatusCode, string(body))
+	}
+}
+
 func TestAuthorizeCode(t *testing.T) {
 	tsrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testServer(t, w, r)
 	}))
 	defer tsrv.Close()
-
-	e := httpexpect.New(t, tsrv.URL)
 
 	csrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -85,19 +145,24 @@ func TestAuthorizeCode(t *testing.T) {
 				t.Error("unrecognized state:", state)
 				return
 			}
-			resObj := e.POST("/token").
-				WithFormField("redirect_uri", csrv.URL+"/oauth2").
-				WithFormField("code", code).
-				WithFormField("grant_type", "authorization_code").
-				WithFormField("client_id", clientID).
-				WithBasicAuth(clientID, clientSecret).
-				Expect().
-				Status(http.StatusOK).
-				JSON().Object()
 
-			t.Logf("%#v\n", resObj.Raw())
+			formData := url.Values{}
+			formData.Set("redirect_uri", csrv.URL+"/oauth2")
+			formData.Set("code", code)
+			formData.Set("grant_type", "authorization_code")
+			formData.Set("client_id", clientID)
 
-			validationAccessToken(t, resObj.Value("access_token").String().Raw())
+			resp := makePostRequest(t, tsrv.URL, "/token", formData, clientID, clientSecret)
+			checkStatus(t, resp, http.StatusOK)
+
+			resObj := parseJSONResponse(t, resp)
+			t.Logf("%#v\n", resObj)
+
+			accessToken, ok := resObj["access_token"].(string)
+			if !ok {
+				t.Fatal("access_token not found in response")
+			}
+			validationAccessToken(t, accessToken)
 		}
 	}))
 	defer csrv.Close()
@@ -109,13 +174,16 @@ func TestAuthorizeCode(t *testing.T) {
 		return
 	})
 
-	e.GET("/authorize").
-		WithQuery("response_type", "code").
-		WithQuery("client_id", clientID).
-		WithQuery("scope", "all").
-		WithQuery("state", "123").
-		WithQuery("redirect_uri", csrv.URL+"/oauth2").
-		Expect().Status(http.StatusOK)
+	params := url.Values{}
+	params.Set("response_type", "code")
+	params.Set("client_id", clientID)
+	params.Set("scope", "all")
+	params.Set("state", "123")
+	params.Set("redirect_uri", csrv.URL+"/oauth2")
+
+	resp := makeGetRequest(t, tsrv.URL, "/authorize", params)
+	defer resp.Body.Close()
+	checkStatus(t, resp, http.StatusOK)
 }
 
 func TestAuthorizeCodeWithChallengePlain(t *testing.T) {
@@ -124,8 +192,6 @@ func TestAuthorizeCodeWithChallengePlain(t *testing.T) {
 	}))
 	defer tsrv.Close()
 
-	e := httpexpect.New(t, tsrv.URL)
-
 	csrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oauth2":
@@ -135,20 +201,25 @@ func TestAuthorizeCodeWithChallengePlain(t *testing.T) {
 				t.Error("unrecognized state:", state)
 				return
 			}
-			resObj := e.POST("/token").
-				WithFormField("redirect_uri", csrv.URL+"/oauth2").
-				WithFormField("code", code).
-				WithFormField("grant_type", "authorization_code").
-				WithFormField("client_id", clientID).
-				WithFormField("code", code).
-				WithFormField("code_verifier", plainChallenge).
-				Expect().
-				Status(http.StatusOK).
-				JSON().Object()
 
-			t.Logf("%#v\n", resObj.Raw())
+			formData := url.Values{}
+			formData.Set("redirect_uri", csrv.URL+"/oauth2")
+			formData.Set("code", code)
+			formData.Set("grant_type", "authorization_code")
+			formData.Set("client_id", clientID)
+			formData.Set("code_verifier", plainChallenge)
 
-			validationAccessToken(t, resObj.Value("access_token").String().Raw())
+			resp := makePostRequest(t, tsrv.URL, "/token", formData, "", "")
+			checkStatus(t, resp, http.StatusOK)
+
+			resObj := parseJSONResponse(t, resp)
+			t.Logf("%#v\n", resObj)
+
+			accessToken, ok := resObj["access_token"].(string)
+			if !ok {
+				t.Fatal("access_token not found in response")
+			}
+			validationAccessToken(t, accessToken)
 		}
 	}))
 	defer csrv.Close()
@@ -161,14 +232,17 @@ func TestAuthorizeCodeWithChallengePlain(t *testing.T) {
 	})
 	srv.SetClientInfoHandler(server.ClientFormHandler)
 
-	e.GET("/authorize").
-		WithQuery("response_type", "code").
-		WithQuery("client_id", clientID).
-		WithQuery("scope", "all").
-		WithQuery("state", "123").
-		WithQuery("redirect_uri", csrv.URL+"/oauth2").
-		WithQuery("code_challenge", plainChallenge).
-		Expect().Status(http.StatusOK)
+	params := url.Values{}
+	params.Set("response_type", "code")
+	params.Set("client_id", clientID)
+	params.Set("scope", "all")
+	params.Set("state", "123")
+	params.Set("redirect_uri", csrv.URL+"/oauth2")
+	params.Set("code_challenge", plainChallenge)
+
+	resp := makeGetRequest(t, tsrv.URL, "/authorize", params)
+	defer resp.Body.Close()
+	checkStatus(t, resp, http.StatusOK)
 }
 
 func TestAuthorizeCodeWithChallengeS256(t *testing.T) {
@@ -177,8 +251,6 @@ func TestAuthorizeCodeWithChallengeS256(t *testing.T) {
 	}))
 	defer tsrv.Close()
 
-	e := httpexpect.New(t, tsrv.URL)
-
 	csrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oauth2":
@@ -188,20 +260,25 @@ func TestAuthorizeCodeWithChallengeS256(t *testing.T) {
 				t.Error("unrecognized state:", state)
 				return
 			}
-			resObj := e.POST("/token").
-				WithFormField("redirect_uri", csrv.URL+"/oauth2").
-				WithFormField("code", code).
-				WithFormField("grant_type", "authorization_code").
-				WithFormField("client_id", clientID).
-				WithFormField("code", code).
-				WithFormField("code_verifier", s256Challenge).
-				Expect().
-				Status(http.StatusOK).
-				JSON().Object()
 
-			t.Logf("%#v\n", resObj.Raw())
+			formData := url.Values{}
+			formData.Set("redirect_uri", csrv.URL+"/oauth2")
+			formData.Set("code", code)
+			formData.Set("grant_type", "authorization_code")
+			formData.Set("client_id", clientID)
+			formData.Set("code_verifier", s256Challenge)
 
-			validationAccessToken(t, resObj.Value("access_token").String().Raw())
+			resp := makePostRequest(t, tsrv.URL, "/token", formData, "", "")
+			checkStatus(t, resp, http.StatusOK)
+
+			resObj := parseJSONResponse(t, resp)
+			t.Logf("%#v\n", resObj)
+
+			accessToken, ok := resObj["access_token"].(string)
+			if !ok {
+				t.Fatal("access_token not found in response")
+			}
+			validationAccessToken(t, accessToken)
 		}
 	}))
 	defer csrv.Close()
@@ -214,15 +291,18 @@ func TestAuthorizeCodeWithChallengeS256(t *testing.T) {
 	})
 	srv.SetClientInfoHandler(server.ClientFormHandler)
 
-	e.GET("/authorize").
-		WithQuery("response_type", "code").
-		WithQuery("client_id", clientID).
-		WithQuery("scope", "all").
-		WithQuery("state", "123").
-		WithQuery("redirect_uri", csrv.URL+"/oauth2").
-		WithQuery("code_challenge", s256ChallengeHash).
-		WithQuery("code_challenge_method", "S256").
-		Expect().Status(http.StatusOK)
+	params := url.Values{}
+	params.Set("response_type", "code")
+	params.Set("client_id", clientID)
+	params.Set("scope", "all")
+	params.Set("state", "123")
+	params.Set("redirect_uri", csrv.URL+"/oauth2")
+	params.Set("code_challenge", s256ChallengeHash)
+	params.Set("code_challenge_method", "S256")
+
+	resp := makeGetRequest(t, tsrv.URL, "/authorize", params)
+	defer resp.Body.Close()
+	checkStatus(t, resp, http.StatusOK)
 }
 
 func TestImplicit(t *testing.T) {
@@ -230,7 +310,6 @@ func TestImplicit(t *testing.T) {
 		testServer(t, w, r)
 	}))
 	defer tsrv.Close()
-	e := httpexpect.New(t, tsrv.URL)
 
 	csrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer csrv.Close()
@@ -242,13 +321,16 @@ func TestImplicit(t *testing.T) {
 		return
 	})
 
-	e.GET("/authorize").
-		WithQuery("response_type", "token").
-		WithQuery("client_id", clientID).
-		WithQuery("scope", "all").
-		WithQuery("state", "123").
-		WithQuery("redirect_uri", csrv.URL+"/oauth2").
-		Expect().Status(http.StatusOK)
+	params := url.Values{}
+	params.Set("response_type", "token")
+	params.Set("client_id", clientID)
+	params.Set("scope", "all")
+	params.Set("state", "123")
+	params.Set("redirect_uri", csrv.URL+"/oauth2")
+
+	resp := makeGetRequest(t, tsrv.URL, "/authorize", params)
+	defer resp.Body.Close()
+	checkStatus(t, resp, http.StatusOK)
 }
 
 func TestPasswordCredentials(t *testing.T) {
@@ -256,7 +338,6 @@ func TestPasswordCredentials(t *testing.T) {
 		testServer(t, w, r)
 	}))
 	defer tsrv.Close()
-	e := httpexpect.New(t, tsrv.URL)
 
 	manager.MapClientStorage(clientStore("", false))
 	srv = server.NewDefaultServer(manager)
@@ -269,19 +350,23 @@ func TestPasswordCredentials(t *testing.T) {
 		return
 	})
 
-	resObj := e.POST("/token").
-		WithFormField("grant_type", "password").
-		WithFormField("username", "admin").
-		WithFormField("password", "123456").
-		WithFormField("scope", "all").
-		WithBasicAuth(clientID, clientSecret).
-		Expect().
-		Status(http.StatusOK).
-		JSON().Object()
+	formData := url.Values{}
+	formData.Set("grant_type", "password")
+	formData.Set("username", "admin")
+	formData.Set("password", "123456")
+	formData.Set("scope", "all")
 
-	t.Logf("%#v\n", resObj.Raw())
+	resp := makePostRequest(t, tsrv.URL, "/token", formData, clientID, clientSecret)
+	checkStatus(t, resp, http.StatusOK)
 
-	validationAccessToken(t, resObj.Value("access_token").String().Raw())
+	resObj := parseJSONResponse(t, resp)
+	t.Logf("%#v\n", resObj)
+
+	accessToken, ok := resObj["access_token"].(string)
+	if !ok {
+		t.Fatal("access_token not found in response")
+	}
+	validationAccessToken(t, accessToken)
 }
 
 func TestClientCredentials(t *testing.T) {
@@ -289,7 +374,6 @@ func TestClientCredentials(t *testing.T) {
 		testServer(t, w, r)
 	}))
 	defer tsrv.Close()
-	e := httpexpect.New(t, tsrv.URL)
 
 	manager.MapClientStorage(clientStore("", false))
 
@@ -321,18 +405,23 @@ func TestClientCredentials(t *testing.T) {
 		return
 	})
 
-	resObj := e.POST("/token").
-		WithFormField("grant_type", "client_credentials").
-		WithFormField("scope", "all").
-		WithFormField("client_id", clientID).
-		WithFormField("client_secret", clientSecret).
-		Expect().
-		Status(http.StatusOK).
-		JSON().Object()
+	formData := url.Values{}
+	formData.Set("grant_type", "client_credentials")
+	formData.Set("scope", "all")
+	formData.Set("client_id", clientID)
+	formData.Set("client_secret", clientSecret)
 
-	t.Logf("%#v\n", resObj.Raw())
+	resp := makePostRequest(t, tsrv.URL, "/token", formData, "", "")
+	checkStatus(t, resp, http.StatusOK)
 
-	validationAccessToken(t, resObj.Value("access_token").String().Raw())
+	resObj := parseJSONResponse(t, resp)
+	t.Logf("%#v\n", resObj)
+
+	accessToken, ok := resObj["access_token"].(string)
+	if !ok {
+		t.Fatal("access_token not found in response")
+	}
+	validationAccessToken(t, accessToken)
 }
 
 func TestRefreshing(t *testing.T) {
@@ -340,7 +429,6 @@ func TestRefreshing(t *testing.T) {
 		testServer(t, w, r)
 	}))
 	defer tsrv.Close()
-	e := httpexpect.New(t, tsrv.URL)
 
 	csrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -351,32 +439,48 @@ func TestRefreshing(t *testing.T) {
 				t.Error("unrecognized state:", state)
 				return
 			}
-			jresObj := e.POST("/token").
-				WithFormField("redirect_uri", csrv.URL+"/oauth2").
-				WithFormField("code", code).
-				WithFormField("grant_type", "authorization_code").
-				WithFormField("client_id", clientID).
-				WithBasicAuth(clientID, clientSecret).
-				Expect().
-				Status(http.StatusOK).
-				JSON().Object()
 
-			t.Logf("%#v\n", jresObj.Raw())
+			// First request: exchange code for token
+			formData := url.Values{}
+			formData.Set("redirect_uri", csrv.URL+"/oauth2")
+			formData.Set("code", code)
+			formData.Set("grant_type", "authorization_code")
+			formData.Set("client_id", clientID)
 
-			validationAccessToken(t, jresObj.Value("access_token").String().Raw())
+			resp := makePostRequest(t, tsrv.URL, "/token", formData, clientID, clientSecret)
+			checkStatus(t, resp, http.StatusOK)
 
-			resObj := e.POST("/token").
-				WithFormField("grant_type", "refresh_token").
-				WithFormField("scope", "one").
-				WithFormField("refresh_token", jresObj.Value("refresh_token").String().Raw()).
-				WithBasicAuth(clientID, clientSecret).
-				Expect().
-				Status(http.StatusOK).
-				JSON().Object()
+			jresObj := parseJSONResponse(t, resp)
+			t.Logf("%#v\n", jresObj)
 
-			t.Logf("%#v\n", resObj.Raw())
+			accessToken, ok := jresObj["access_token"].(string)
+			if !ok {
+				t.Fatal("access_token not found in response")
+			}
+			validationAccessToken(t, accessToken)
 
-			validationAccessToken(t, resObj.Value("access_token").String().Raw())
+			// Second request: refresh the token
+			refreshToken, ok := jresObj["refresh_token"].(string)
+			if !ok {
+				t.Fatal("refresh_token not found in response")
+			}
+
+			refreshFormData := url.Values{}
+			refreshFormData.Set("grant_type", "refresh_token")
+			refreshFormData.Set("scope", "one")
+			refreshFormData.Set("refresh_token", refreshToken)
+
+			refreshResp := makePostRequest(t, tsrv.URL, "/token", refreshFormData, clientID, clientSecret)
+			checkStatus(t, refreshResp, http.StatusOK)
+
+			resObj := parseJSONResponse(t, refreshResp)
+			t.Logf("%#v\n", resObj)
+
+			newAccessToken, ok := resObj["access_token"].(string)
+			if !ok {
+				t.Fatal("access_token not found in refresh response")
+			}
+			validationAccessToken(t, newAccessToken)
 		}
 	}))
 	defer csrv.Close()
@@ -388,13 +492,16 @@ func TestRefreshing(t *testing.T) {
 		return
 	})
 
-	e.GET("/authorize").
-		WithQuery("response_type", "code").
-		WithQuery("client_id", clientID).
-		WithQuery("scope", "all").
-		WithQuery("state", "123").
-		WithQuery("redirect_uri", csrv.URL+"/oauth2").
-		Expect().Status(http.StatusOK)
+	params := url.Values{}
+	params.Set("response_type", "code")
+	params.Set("client_id", clientID)
+	params.Set("scope", "all")
+	params.Set("state", "123")
+	params.Set("redirect_uri", csrv.URL+"/oauth2")
+
+	resp := makeGetRequest(t, tsrv.URL, "/authorize", params)
+	defer resp.Body.Close()
+	checkStatus(t, resp, http.StatusOK)
 }
 
 // validation access token
