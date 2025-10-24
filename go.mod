@@ -4,7 +4,6 @@ go 1.21
 
 require (
 	github.com/gavv/httpexpect v2.0.0+incompatible
-	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/google/uuid v1.1.1
 	github.com/tidwall/buntdb v1.1.2
 )
