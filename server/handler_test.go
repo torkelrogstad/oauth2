@@ -9,11 +9,10 @@ import (
 	"time"
 
 	"github.com/go-oauth2/oauth2/v4/errors"
-	. "github.com/smartystreets/goconvey/convey"
 )
 
 func TestRefreshTokenFormResolveHandler(t *testing.T) {
-	Convey("Correct Request", t, func() {
+	t.Run("Correct Request", func(t *testing.T) {
 		f := url.Values{}
 		f.Add("refresh_token", "test_token")
 
@@ -21,22 +20,30 @@ func TestRefreshTokenFormResolveHandler(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 		token, err := RefreshTokenFormResolveHandler(r)
-		So(err, ShouldBeNil)
-		So(token, ShouldEqual, "test_token")
+		if err != nil {
+			t.Fatalf("Failed to resolve refresh token: %v", err)
+		}
+		if token != "test_token" {
+			t.Fatalf("Invalid refresh token: %s", token)
+		}
 	})
 
-	Convey("Missing Refresh Token", t, func() {
+	t.Run("Missing Refresh Token", func(t *testing.T) {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 		token, err := RefreshTokenFormResolveHandler(r)
-		So(err, ShouldBeError, errors.ErrInvalidRequest)
-		So(token, ShouldBeEmpty)
+		if err != errors.ErrInvalidRequest {
+			t.Fatalf("Expected error: %v", errors.ErrInvalidRequest)
+		}
+		if token != "" {
+			t.Fatalf("Expected empty token, got: %s", token)
+		}
 	})
 }
 
 func TestRefreshTokenCookieResolveHandler(t *testing.T) {
-	Convey("Correct Request", t, func() {
+	t.Run("Correct Request", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.AddCookie(&http.Cookie{
@@ -49,52 +56,72 @@ func TestRefreshTokenCookieResolveHandler(t *testing.T) {
 		})
 
 		token, err := RefreshTokenCookieResolveHandler(r)
-		So(err, ShouldBeNil)
-		So(token, ShouldEqual, "test_token")
+		if err != nil {
+			t.Fatalf("Failed to resolve refresh token: %v", err)
+		}
+		if token != "test_token" {
+			t.Fatalf("Invalid refresh token: %s", token)
+		}
 	})
 
-	Convey("Missing Refresh Token", t, func() {
+	t.Run("Missing Refresh Token", func(t *testing.T) {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 		token, err := RefreshTokenCookieResolveHandler(r)
-		So(err, ShouldBeError, errors.ErrInvalidRequest)
-		So(token, ShouldBeEmpty)
+		if err != errors.ErrInvalidRequest {
+			t.Fatalf("Expected error: %v", errors.ErrInvalidRequest)
+		}
+		if token != "" {
+			t.Fatalf("Expected empty token, got: %s", token)
+		}
 	})
 }
 
 func TestAccessTokenDefaultHandler(t *testing.T) {
-	Convey("Request Has Header", t, func() {
+	t.Run("Request Has Header", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		r.Header.Add("Authorization", "Bearer test_token")
 
 		token, ok := AccessTokenDefaultResolveHandler(r)
-		So(ok, ShouldBeTrue)
-		So(token, ShouldEqual, "test_token")
+		if !ok {
+			t.Fatalf("Expected true, got false")
+		}
+		if token != "test_token" {
+			t.Fatalf("Invalid token: %s", token)
+		}
 	})
 
-	Convey("Request Has FormValue", t, func() {
+	t.Run("Request Has FormValue", func(t *testing.T) {
 		f := url.Values{}
 		f.Add("access_token", "test_token")
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(f.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 		token, ok := AccessTokenDefaultResolveHandler(r)
-		So(ok, ShouldBeTrue)
-		So(token, ShouldEqual, "test_token")
+		if !ok {
+			t.Fatalf("Expected true, got false")
+		}
+		if token != "test_token" {
+			t.Fatalf("Invalid token: %s", token)
+		}
 	})
 
-	Convey("Request Has Nothing", t, func() {
+	t.Run("Request Has Nothing", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 
 		token, ok := AccessTokenDefaultResolveHandler(r)
-		So(ok, ShouldBeFalse)
-		So(token, ShouldBeEmpty)
+		if ok {
+			t.Fatalf("Expected true, got false")
+		}
+		if token != "" {
+			t.Fatalf("Expected empty token, got: %s", token)
+		}
 	})
 }
 
 func TestAccessTokenCookieHandler(t *testing.T) {
-	Convey("Request Has Cookie", t, func() {
+	t.Run("Request Has Cookie", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.AddCookie(&http.Cookie{
@@ -107,15 +134,23 @@ func TestAccessTokenCookieHandler(t *testing.T) {
 		})
 
 		token, ok := AccessTokenCookieResolveHandler(r)
-		So(ok, ShouldBeTrue)
-		So(token, ShouldEqual, "test_token")
+		if !ok {
+			t.Fatalf("Expected true, got false")
+		}
+		if token != "test_token" {
+			t.Fatalf("Invalid token: %s", token)
+		}
 	})
 
-	Convey("Request Has No Cookie", t, func() {
+	t.Run("Request Has No Cookie", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 
 		token, ok := AccessTokenCookieResolveHandler(r)
-		So(ok, ShouldBeFalse)
-		So(token, ShouldBeEmpty)
+		if ok {
+			t.Fatalf("Expected true, got false")
+		}
+		if token != "" {
+			t.Fatalf("Expected empty token, got: %s", token)
+		}
 	})
 }

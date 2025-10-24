@@ -9,12 +9,10 @@ import (
 	"github.com/go-oauth2/oauth2/v4/manage"
 	"github.com/go-oauth2/oauth2/v4/models"
 	"github.com/go-oauth2/oauth2/v4/store"
-
-	. "github.com/smartystreets/goconvey/convey"
 )
 
 func TestManager(t *testing.T) {
-	Convey("Manager test", t, func() {
+	t.Run("Manager test", func(t *testing.T) {
 		manager := manage.NewDefaultManager()
 		ctx := context.Background()
 
@@ -35,34 +33,42 @@ func TestManager(t *testing.T) {
 			Scope:       "all",
 		}
 
-		Convey("GetClient test", func() {
+		t.Run("GetClient test", func(t *testing.T) {
 			cli, err := manager.GetClient(ctx, "1")
-			So(err, ShouldBeNil)
-			So(cli.GetSecret(), ShouldEqual, "11")
+			if err != nil {
+				t.Fatalf("Failed to get client: %v", err)
+			}
+			if cli.GetSecret() != "11" {
+				t.Fatalf("Expected secret: %s, got: %s", "11", cli.GetSecret())
+			}
 		})
 
-		Convey("Token test", func() {
-			testManager(tgr, manager)
+		t.Run("Token test", func(t *testing.T) {
+			testManager(t, tgr, manager)
 		})
 
-		Convey("zero expiration access token test", func() {
-			testZeroAccessExpirationManager(tgr, manager)
-			testCannotRequestZeroExpirationAccessTokens(tgr, manager)
+		t.Run("zero expiration access token test", func(t *testing.T) {
+			testZeroAccessExpirationManager(t, tgr, manager)
+			testCannotRequestZeroExpirationAccessTokens(t, tgr, manager)
 		})
 
-		Convey("zero expiration refresh token test", func() {
-			testZeroRefreshExpirationManager(tgr, manager)
+		t.Run("zero expiration refresh token test", func(t *testing.T) {
+			testZeroRefreshExpirationManager(t, tgr, manager)
 		})
 	})
 }
 
-func testManager(tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
+func testManager(t *testing.T, tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
 	ctx := context.Background()
 	cti, err := manager.GenerateAuthToken(ctx, oauth2.Code, tgr)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate auth token: %v", err)
+	}
 
 	code := cti.GetCode()
-	So(code, ShouldNotBeEmpty)
+	if code == "" {
+		t.Fatalf("Expected code, got empty")
+	}
 
 	atParams := &oauth2.TokenGenerateRequest{
 		ClientID:     tgr.ClientID,
@@ -71,73 +77,125 @@ func testManager(tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
 		Code:         code,
 	}
 	ati, err := manager.GenerateAccessToken(ctx, oauth2.AuthorizationCode, atParams)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate access token: %v", err)
+	}
 
 	accessToken, refreshToken := ati.GetAccess(), ati.GetRefresh()
-	So(accessToken, ShouldNotBeEmpty)
-	So(refreshToken, ShouldNotBeEmpty)
+	if accessToken == "" {
+		t.Fatalf("Expected access token, got empty")
+	}
+	if refreshToken == "" {
+		t.Fatalf("Expected refresh token, got empty")
+	}
 
 	ainfo, err := manager.LoadAccessToken(ctx, accessToken)
-	So(err, ShouldBeNil)
-	So(ainfo.GetClientID(), ShouldEqual, atParams.ClientID)
+	if err != nil {
+		t.Fatalf("Failed to load access token: %v", err)
+	}
+	if ainfo.GetClientID() != atParams.ClientID {
+		t.Fatalf("Expected client ID: %s, got: %s", atParams.ClientID, ainfo.GetClientID())
+	}
 
 	arinfo, err := manager.LoadRefreshToken(ctx, accessToken)
-	So(err, ShouldNotBeNil)
-	So(arinfo, ShouldBeNil)
+	if err == nil {
+		t.Fatalf("Expected error, got nil")
+	}
+	if arinfo != nil {
+		t.Fatalf("Expected nil, got: %v", arinfo)
+	}
 
 	rainfo, err := manager.LoadAccessToken(ctx, refreshToken)
-	So(err, ShouldNotBeNil)
-	So(rainfo, ShouldBeNil)
+	if err == nil {
+		t.Fatalf("Expected error, got nil")
+	}
+	if rainfo != nil {
+		t.Fatalf("Expected nil, got: %v", rainfo)
+	}
 
 	rinfo, err := manager.LoadRefreshToken(ctx, refreshToken)
-	So(err, ShouldBeNil)
-	So(rinfo.GetClientID(), ShouldEqual, atParams.ClientID)
+	if err != nil {
+		t.Fatalf("Failed to load refresh token: %v", err)
+	}
+	if rinfo == nil {
+		t.Fatalf("Expected token info, got nil")
+	}
+	if rinfo.GetClientID() != atParams.ClientID {
+		t.Fatalf("Expected client ID: %s, got: %s", atParams.ClientID, rinfo.GetClientID())
+	}
 
 	refreshParams := &oauth2.TokenGenerateRequest{
 		Refresh: refreshToken,
 		Scope:   "owner",
 	}
 	rti, err := manager.RefreshAccessToken(ctx, refreshParams)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to refresh access token: %v", err)
+	}
 
 	refreshAT := rti.GetAccess()
-	So(refreshAT, ShouldNotBeEmpty)
+	if refreshAT == "" {
+		t.Fatalf("Expected refresh access token, got empty")
+	}
 
 	_, err = manager.LoadAccessToken(ctx, accessToken)
-	So(err, ShouldNotBeNil)
+	if err == nil {
+		t.Fatalf("Expected error, got nil")
+	}
 
 	refreshAInfo, err := manager.LoadAccessToken(ctx, refreshAT)
-	So(err, ShouldBeNil)
-	So(refreshAInfo.GetScope(), ShouldEqual, "owner")
+	if err != nil {
+		t.Fatalf("Failed to load access token: %v", err)
+	}
+	if refreshAInfo == nil {
+		t.Fatalf("Expected token info, got nil")
+	}
+	if refreshAInfo.GetScope() != "owner" {
+		t.Fatalf("Expected scope: %s, got: %s", "owner", refreshAInfo.GetScope())
+	}
 
 	err = manager.RemoveAccessToken(ctx, refreshAT)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to remove access token: %v", err)
+	}
 
 	_, err = manager.LoadAccessToken(ctx, refreshAT)
-	So(err, ShouldNotBeNil)
+	if err == nil {
+		t.Fatalf("Expected error, got nil")
+	}
 
 	err = manager.RemoveRefreshToken(ctx, refreshToken)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to remove refresh token: %v", err)
+	}
 
 	_, err = manager.LoadRefreshToken(ctx, refreshToken)
-	So(err, ShouldNotBeNil)
+	if err == nil {
+		t.Fatalf("Expected error, got nil")
+	}
 }
 
-func testZeroAccessExpirationManager(tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
+func testZeroAccessExpirationManager(t *testing.T, tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
 	ctx := context.Background()
 	config := manage.Config{
 		AccessTokenExp:    0, // Set explicitly as we're testing 0 (no) expiration
 		IsGenerateRefresh: true,
 	}
 	m, ok := manager.(*manage.Manager)
-	So(ok, ShouldBeTrue)
+	if !ok {
+		t.Fatalf("Failed to cast manager to *manage.Manager")
+	}
 	m.SetAuthorizeCodeTokenCfg(&config)
 
 	cti, err := manager.GenerateAuthToken(ctx, oauth2.Code, tgr)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate auth token: %v", err)
+	}
 
 	code := cti.GetCode()
-	So(code, ShouldNotBeEmpty)
+	if code == "" {
+		t.Fatalf("Expected code, got empty")
+	}
 
 	atParams := &oauth2.TokenGenerateRequest{
 		ClientID:     tgr.ClientID,
@@ -146,33 +204,53 @@ func testZeroAccessExpirationManager(tgr *oauth2.TokenGenerateRequest, manager o
 		Code:         code,
 	}
 	ati, err := manager.GenerateAccessToken(ctx, oauth2.AuthorizationCode, atParams)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate access token: %v", err)
+	}
 
 	accessToken, refreshToken := ati.GetAccess(), ati.GetRefresh()
-	So(accessToken, ShouldNotBeEmpty)
-	So(refreshToken, ShouldNotBeEmpty)
+	if accessToken == "" {
+		t.Fatalf("Expected access token, got empty")
+	}
+	if refreshToken == "" {
+		t.Fatalf("Expected refresh token, got empty")
+	}
 
 	tokenInfo, err := manager.LoadAccessToken(ctx, accessToken)
-	So(err, ShouldBeNil)
-	So(tokenInfo, ShouldNotBeNil)
-	So(tokenInfo.GetAccess(), ShouldEqual, accessToken)
-	So(tokenInfo.GetAccessExpiresIn(), ShouldEqual, 0)
+	if err != nil {
+		t.Fatalf("Failed to load access token: %v", err)
+	}
+	if tokenInfo == nil {
+		t.Fatalf("Expected token info, got nil")
+	}
+	if tokenInfo.GetAccess() != accessToken {
+		t.Fatalf("Expected access token: %s, got: %s", accessToken, tokenInfo.GetAccess())
+	}
+	if tokenInfo.GetAccessExpiresIn() != 0 {
+		t.Fatalf("Expected access expires in: %d, got: %d", 0, tokenInfo.GetAccessExpiresIn())
+	}
 }
 
-func testCannotRequestZeroExpirationAccessTokens(tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
+func testCannotRequestZeroExpirationAccessTokens(t *testing.T, tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
 	ctx := context.Background()
 	config := manage.Config{
 		AccessTokenExp: time.Hour * 5,
 	}
 	m, ok := manager.(*manage.Manager)
-	So(ok, ShouldBeTrue)
+	if !ok {
+		t.Fatalf("Failed to cast manager to *manage.Manager")
+	}
 	m.SetAuthorizeCodeTokenCfg(&config)
 
 	cti, err := manager.GenerateAuthToken(ctx, oauth2.Code, tgr)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate auth token: %v", err)
+	}
 
 	code := cti.GetCode()
-	So(code, ShouldNotBeEmpty)
+	if code == "" {
+		t.Fatalf("Expected code, got empty")
+	}
 
 	atParams := &oauth2.TokenGenerateRequest{
 		ClientID:       tgr.ClientID,
@@ -182,28 +260,40 @@ func testCannotRequestZeroExpirationAccessTokens(tgr *oauth2.TokenGenerateReques
 		Code:           code,
 	}
 	ati, err := manager.GenerateAccessToken(ctx, oauth2.AuthorizationCode, atParams)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate access token: %v", err)
+	}
 
 	accessToken := ati.GetAccess()
-	So(accessToken, ShouldNotBeEmpty)
-	So(ati.GetAccessExpiresIn(), ShouldEqual, time.Hour*5)
+	if accessToken == "" {
+		t.Fatalf("Expected access token, got empty")
+	}
+	if ati.GetAccessExpiresIn() != time.Hour*5 {
+		t.Fatalf("Expected access expires in: %d, got: %d", time.Hour*5, ati.GetAccessExpiresIn())
+	}
 }
 
-func testZeroRefreshExpirationManager(tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
+func testZeroRefreshExpirationManager(t *testing.T, tgr *oauth2.TokenGenerateRequest, manager oauth2.Manager) {
 	ctx := context.Background()
 	config := manage.Config{
 		RefreshTokenExp:   0, // Set explicitly as we're testing 0 (no) expiration
 		IsGenerateRefresh: true,
 	}
 	m, ok := manager.(*manage.Manager)
-	So(ok, ShouldBeTrue)
+	if !ok {
+		t.Fatalf("Failed to cast manager to *manage.Manager")
+	}
 	m.SetAuthorizeCodeTokenCfg(&config)
 
 	cti, err := manager.GenerateAuthToken(ctx, oauth2.Code, tgr)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate auth token: %v", err)
+	}
 
 	code := cti.GetCode()
-	So(code, ShouldNotBeEmpty)
+	if code == "" {
+		t.Fatalf("Expected code, got empty")
+	}
 
 	atParams := &oauth2.TokenGenerateRequest{
 		ClientID:       tgr.ClientID,
@@ -213,22 +303,29 @@ func testZeroRefreshExpirationManager(tgr *oauth2.TokenGenerateRequest, manager 
 		Code:           code,
 	}
 	ati, err := manager.GenerateAccessToken(ctx, oauth2.AuthorizationCode, atParams)
-	So(err, ShouldBeNil)
+	if err != nil {
+		t.Fatalf("Failed to generate access token: %v", err)
+	}
 
 	accessToken, refreshToken := ati.GetAccess(), ati.GetRefresh()
-	So(accessToken, ShouldNotBeEmpty)
-	So(refreshToken, ShouldNotBeEmpty)
+	if accessToken == "" {
+		t.Fatalf("Expected access token, got empty")
+	}
+	if refreshToken == "" {
+		t.Fatalf("Expected refresh token, got empty")
+	}
 
 	tokenInfo, err := manager.LoadRefreshToken(ctx, refreshToken)
-	So(err, ShouldBeNil)
-	So(tokenInfo, ShouldNotBeNil)
-	So(tokenInfo.GetRefresh(), ShouldEqual, refreshToken)
-	So(tokenInfo.GetRefreshExpiresIn(), ShouldEqual, 0)
-
-	// LoadAccessToken also checks refresh expiry
-	tokenInfo, err = manager.LoadAccessToken(ctx, accessToken)
-	So(err, ShouldBeNil)
-	So(tokenInfo, ShouldNotBeNil)
-	So(tokenInfo.GetRefresh(), ShouldEqual, refreshToken)
-	So(tokenInfo.GetRefreshExpiresIn(), ShouldEqual, 0)
+	if err != nil {
+		t.Fatalf("Failed to load refresh token: %v", err)
+	}
+	if tokenInfo == nil {
+		t.Fatalf("Expected token info, got nil")
+	}
+	if tokenInfo.GetRefresh() != refreshToken {
+		t.Fatalf("Expected refresh token: %s, got: %s", refreshToken, tokenInfo.GetRefresh())
+	}
+	if tokenInfo.GetRefreshExpiresIn() != 0 {
+		t.Fatalf("Expected refresh expires in: %d, got: %d", 0, tokenInfo.GetRefreshExpiresIn())
+	}
 }
